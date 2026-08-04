@@ -1,0 +1,715 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Infinite Bridge</title>
+<style>
+  /* 共通スタイル・リセット */
+  body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background-color: #88ccff; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; touch-action: none; user-select: none; }
+  
+  /* Three.js キャンバス */
+  #game-canvas { display: block; width: 100%; height: 100%; position: absolute; top: 0; left: 0; z-index: 1; }
+  
+  /* カメラドラッグ用エリア（背景全体） */
+  #camera-area { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 5; cursor: grab; }
+  #camera-area:active { cursor: grabbing; }
+
+  /* 画面・UI共通 */
+  .screen { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.6); z-index: 100; color: white; }
+  h1 { font-size: 4rem; text-shadow: 0 0 15px rgba(255,255,255,0.8); margin-bottom: 40px; text-align: center; }
+  button { font-size: 1.5rem; padding: 12px 40px; border: none; border-radius: 10px; background: white; color: #333; font-weight: bold; cursor: pointer; box-shadow: 0 5px 10px rgba(0,0,0,0.5); transition: background 0.2s, transform 0.1s; pointer-events: auto; }
+  button:active { background: #ddd; transform: translateY(2px); }
+
+  /* UI レイヤー */
+  #ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 50; display: none; pointer-events: none; }
+  
+  /* 左上: 距離とスタミナ */
+  #top-left-ui { position: absolute; top: 20px; left: 20px; pointer-events: none; }
+  #distance-display { font-size: 2rem; color: white; font-weight: bold; text-shadow: 2px 2px 4px #000; margin-bottom: 10px; }
+  #stamina-container { width: 180px; height: 15px; background: rgba(0,0,0,0.6); border: 2px solid white; border-radius: 10px; overflow: hidden; }
+  #stamina-bar { width: 100%; height: 100%; background: #00ff00; transition: width 0.1s linear, background-color 0.3s; }
+
+  /* 右上: アチーブメント通知 */
+  #achievement-notification { position: absolute; top: 20px; right: 20px; background: #222; color: white; padding: 15px 25px; border-radius: 8px; font-weight: bold; font-size: 1.2rem; border: 2px solid #555; box-shadow: 0 5px 15px rgba(0,0,0,0.7); opacity: 0; transition: opacity 0.5s; display: none; }
+
+  /* 左側: ジョイスティックとシステムメニュー */
+  #left-controls { position: absolute; top: 50%; left: 30px; transform: translateY(-50%); display: flex; flex-direction: column; align-items: center; gap: 20px; pointer-events: auto; }
+  #joystick-zone { width: 130px; height: 130px; background: rgba(255,255,255,0.2); border: 2px solid rgba(255,255,255,0.6); border-radius: 50%; display: flex; justify-content: center; align-items: center; position: relative; }
+  #joystick-stick { width: 60px; height: 60px; background: rgba(255,255,255,0.8); border-radius: 50%; box-shadow: 0 4px 8px rgba(0,0,0,0.4); position: absolute; pointer-events: none; }
+  
+  #sys-buttons { display: flex; flex-direction: column; gap: 10px; width: 100%; align-items: center; }
+  .sys-btn { font-size: 1rem; padding: 8px 16px; border-radius: 6px; width: 110px; text-align: center; }
+
+  /* 右側: アクションボタン */
+  #right-controls { position: absolute; top: 50%; right: 30px; transform: translateY(-50%); display: flex; flex-direction: column; gap: 20px; pointer-events: auto; }
+  .action-btn { width: 85px; height: 85px; border-radius: 50%; padding: 0; display: flex; justify-content: center; align-items: center; font-size: 1.1rem; background: rgba(255,255,255,0.85); transition: 0.2s; }
+  #dash-btn.active { background: #ffaa00; color: white; border: 3px solid #fff; box-shadow: 0 0 15px #ffaa00; }
+</style>
+<!-- Three.js CDN -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+
+<!-- Three.js 描画先 -->
+<canvas id="game-canvas"></canvas>
+
+<!-- カメラ視点変更用エリア -->
+<div id="camera-area"></div>
+
+<!-- ホーム画面 -->
+<div id="home-screen" class="screen">
+  <h1>Infinite Bridge</h1>
+  <button id="start-btn">始める</button>
+</div>
+
+<!-- ゲームオーバー画面 -->
+<div id="game-over-screen" class="screen" style="display: none;">
+  <h1>落ちちゃった！</h1>
+  <button id="respawn-btn">戻る</button>
+</div>
+
+<!-- ゲーム内UI -->
+<div id="ui-layer">
+  <div id="top-left-ui">
+    <div id="distance-display">距離: 0m</div>
+    <div id="stamina-container">
+      <div id="stamina-bar"></div>
+    </div>
+  </div>
+
+  <div id="achievement-notification"></div>
+
+  <div id="left-controls">
+    <div id="joystick-zone">
+      <div id="joystick-stick"></div>
+    </div>
+    <div id="sys-buttons">
+      <button id="save-btn" class="sys-btn">セーブ</button>
+      <button id="quit-btn" class="sys-btn">終わる</button>
+    </div>
+  </div>
+
+  <div id="right-controls">
+    <button id="dash-btn" class="action-btn">ダッシュ</button>
+    <button id="jump-btn" class="action-btn">ジャンプ</button>
+  </div>
+</div>
+
+<script>
+// ==========================================
+// ゲームコア・定数設定
+// ==========================================
+// 歩き速度: 0.33秒で1m進む (約3.03 m/s)
+const walkSpeed = 1.0 / 0.33; 
+// 走り速度: 歩き速度の1.3倍 (約3.94 m/s)
+const dashSpeed = walkSpeed * 1.3; 
+
+const bridgeWidth = 0.75;  
+const segmentLength = 1.0;
+const gravity = -16.0;
+const jumpVelocity = 6.0;
+
+let isPlaying = false;
+let isDead = false;
+let currentDistance = 0;
+let lastCheckpoint = 0;
+let lastAchievement = 0;
+
+let isDashing = false;
+let stamina = 10.0;
+const maxStamina = 10.0;
+
+let playerPos = new THREE.Vector3(0, 0.25, 0);
+let playerVelocityY = 0;
+let isJumping = false;
+let cameraYaw = 0;
+let cameraPitch = 0.3; 
+
+let inputForward = 0;
+let inputRight = 0;
+
+// 時間帯のループ設定 (計720秒 = 12分)
+let gameTime = 480; // 初回起動時の初期スポーンは「夜」(480)
+const TIME_CYCLE = 720;
+const keyframes = [
+  { t: 0,   color: 0x88ccff, name: 'morning' }, // 朝 (3分: 0~180)
+  { t: 180, color: 0x4488ff, name: 'day' },     // 昼 (4分: 180~420)
+  { t: 420, color: 0xff5500, name: 'evening' }, // 夕方 (1分: 420~480)
+  { t: 480, color: 0x0f1c30, name: 'night' },   // 夜 (3分: 480~660)
+  { t: 660, color: 0xff8833, name: 'dawn' },    // 夜明け (1分: 660~720)
+  { t: 720, color: 0x88ccff, name: 'morning' }  // ループ完了
+];
+
+// ==========================================
+// Three.js 初期化
+// ==========================================
+const canvas = document.getElementById('game-canvas');
+const renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x88ccff, 0.012);
+
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 200);
+camera.rotation.order = 'YXZ';
+
+// 環境光と太陽光
+const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444455, 0.7);
+scene.add(hemiLight);
+
+const sunLight = new THREE.DirectionalLight(0xffffee, 0.8);
+scene.add(sunLight);
+
+// 太陽と月
+const sunMesh = new THREE.Mesh(new THREE.SphereGeometry(16, 32, 32), new THREE.MeshBasicMaterial({ color: 0xffffee }));
+const moonMat = new THREE.MeshBasicMaterial({ color: 0xffffee });
+const moonMesh = new THREE.Mesh(new THREE.SphereGeometry(11, 32, 32), moonMat);
+scene.add(sunMesh);
+scene.add(moonMesh);
+
+// 星空
+const starGeo = new THREE.BufferGeometry();
+const starCount = 700;
+const starPos = new Float32Array(starCount * 3);
+for(let i = 0; i < starCount; i++) {
+  let r = 150 + Math.random() * 50;
+  let theta = Math.random() * Math.PI * 2;
+  let phi = Math.random() * Math.PI / 2;
+  starPos[i*3] = r * Math.sin(phi) * Math.cos(theta);
+  starPos[i*3+1] = r * Math.cos(phi);
+  starPos[i*3+2] = r * Math.sin(phi) * Math.sin(theta);
+}
+starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+const starMat = new THREE.PointsMaterial({ color: 0xffffff, size: 2.2, transparent: true, opacity: 0 });
+const stars = new THREE.Points(starGeo, starMat);
+scene.add(stars);
+
+// ==========================================
+// ロブロックス風キャラクター作成
+// ==========================================
+const playerGroup = new THREE.Group();
+
+const skinMat = new THREE.MeshLambertMaterial({ color: 0xffdbac });
+const shirtMat = new THREE.MeshLambertMaterial({ color: 0x00a2ff });
+const pantsMat = new THREE.MeshLambertMaterial({ color: 0x223355 });
+
+const head = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.4), skinMat);
+head.position.y = 1.8;
+playerGroup.add(head);
+
+const torso = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.7, 0.3), shirtMat);
+torso.position.y = 1.25;
+playerGroup.add(torso);
+
+const leftArmPivot = new THREE.Group();
+leftArmPivot.position.set(-0.4, 1.5, 0);
+const leftArm = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.6, 0.2), shirtMat);
+leftArm.position.y = -0.3;
+leftArmPivot.add(leftArm);
+playerGroup.add(leftArmPivot);
+
+const rightArmPivot = new THREE.Group();
+rightArmPivot.position.set(0.4, 1.5, 0);
+const rightArm = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.6, 0.2), shirtMat);
+rightArm.position.y = -0.3;
+rightArmPivot.add(rightArm);
+playerGroup.add(rightArmPivot);
+
+const leftLegPivot = new THREE.Group();
+leftLegPivot.position.set(-0.18, 0.9, 0);
+const leftLeg = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.9, 0.25), pantsMat);
+leftLeg.position.y = -0.45;
+leftLegPivot.add(leftLeg);
+playerGroup.add(leftLegPivot);
+
+const rightLegPivot = new THREE.Group();
+rightLegPivot.position.set(0.18, 0.9, 0);
+const rightLeg = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.9, 0.25), pantsMat);
+rightLeg.position.y = -0.45;
+rightLegPivot.add(rightLeg);
+playerGroup.add(rightLegPivot);
+
+scene.add(playerGroup);
+
+// ==========================================
+// ステージ生成管理
+// ==========================================
+const bridgeSegments = [];
+const numSegments = 100;
+for(let i = 0; i < numSegments; i++) {
+  let mat = new THREE.MeshStandardMaterial({ 
+    color: 0xffffff, 
+    roughness: 0.4, 
+    metalness: 0.1, 
+    emissive: 0x222233, 
+    emissiveIntensity: 0.45 
+  });
+  let mesh = new THREE.Mesh(new THREE.BoxGeometry(bridgeWidth, 0.5, segmentLength), mat);
+  bridgeSegments.push(mesh);
+  scene.add(mesh);
+}
+
+const activeFlags = {};
+const flagMat = new THREE.MeshStandardMaterial({ color: 0xff3333, emissive: 0x220000, emissiveIntensity: 0.3 });
+const poleMat = new THREE.MeshStandardMaterial({ color: 0xdddddd, emissive: 0x111111, emissiveIntensity: 0.3 });
+
+function createFlag(zPos) {
+  const group = new THREE.Group();
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.5), poleMat);
+  pole.position.set(bridgeWidth/2 - 0.1, 1.25, 0);
+  const cloth = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.6), flagMat);
+  cloth.position.set(bridgeWidth/2 - 0.1 - 0.4, 2.0, 0);
+  group.add(pole);
+  group.add(cloth);
+  group.position.z = zPos;
+  scene.add(group);
+  return group;
+}
+
+function updateBridge() {
+  const currentZIndex = Math.floor(-playerPos.z / segmentLength);
+  const startIndex = currentZIndex - 20;
+
+  for(let i = 0; i < numSegments; i++) {
+    let targetIndex = startIndex + i;
+    let mesh = bridgeSegments[i];
+    let zPos = -targetIndex * segmentLength;
+    mesh.position.set(0, 0, zPos);
+    
+    let hue = (Math.abs(targetIndex) * 15) % 360; 
+    let lightness = 0.6 + Math.sin(targetIndex * 0.5) * 0.1;
+    mesh.material.color.setHSL(hue / 360, 0.7, lightness);
+    
+    let widthMod = targetIndex % 2 === 0 ? 0.03 : -0.03;
+    mesh.scale.set((bridgeWidth + widthMod) / bridgeWidth, 1, 1);
+  }
+
+  const currentBlock100 = Math.floor(currentDistance / 100);
+  const requiredFlags = [currentBlock100 - 1, currentBlock100, currentBlock100 + 1];
+  
+  requiredFlags.forEach(b => {
+    if (b >= 0) {
+      let zTarget = -b * 100;
+      if (!activeFlags[zTarget]) activeFlags[zTarget] = createFlag(zTarget);
+    }
+  });
+
+  for (let key in activeFlags) {
+    let zTarget = parseFloat(key);
+    if (Math.abs(zTarget - playerPos.z) > 150) {
+      scene.remove(activeFlags[key]);
+      delete activeFlags[key];
+    }
+  }
+}
+
+// ==========================================
+// イベントリスナー・入力処理
+// ==========================================
+
+window.onload = () => {
+  let saved = localStorage.getItem('infiniteBridgeSave');
+  if (saved) lastCheckpoint = parseInt(saved);
+};
+
+document.getElementById('start-btn').addEventListener('click', () => {
+  document.getElementById('home-screen').style.display = 'none';
+  document.getElementById('ui-layer').style.display = 'block';
+  startGame();
+});
+
+document.getElementById('respawn-btn').addEventListener('click', () => {
+  document.getElementById('game-over-screen').style.display = 'none';
+  respawn();
+});
+
+document.getElementById('quit-btn').addEventListener('click', (e) => {
+  e.stopPropagation();
+  isPlaying = false;
+  document.getElementById('ui-layer').style.display = 'none';
+  document.getElementById('home-screen').style.display = 'flex';
+});
+
+document.getElementById('save-btn').addEventListener('click', (e) => {
+  e.stopPropagation();
+  localStorage.setItem('infiniteBridgeSave', lastCheckpoint);
+  alert(`セーブ完了！ 次回は ${lastCheckpoint}m から再開できます。`);
+});
+
+const dashBtn = document.getElementById('dash-btn');
+dashBtn.addEventListener('pointerdown', (e) => {
+  e.stopPropagation();
+  if(stamina > 0) {
+    isDashing = !isDashing;
+    if(isDashing) dashBtn.classList.add('active');
+    else dashBtn.classList.remove('active');
+  }
+});
+
+document.getElementById('jump-btn').addEventListener('pointerdown', (e) => {
+  e.stopPropagation();
+  if(!isJumping && !isDead) {
+    isJumping = true;
+    playerVelocityY = jumpVelocity;
+  }
+});
+
+// ジョイスティック処理
+const joyZone = document.getElementById('joystick-zone');
+const joyStick = document.getElementById('joystick-stick');
+let joyPointerId = null;
+let joyCenter = { x: 0, y: 0 };
+
+joyZone.addEventListener('pointerdown', (e) => {
+  e.stopPropagation();
+  if (joyPointerId === null) {
+    joyPointerId = e.pointerId;
+    const rect = joyZone.getBoundingClientRect();
+    joyCenter = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    updateJoy(e);
+  }
+});
+
+window.addEventListener('pointermove', (e) => {
+  if (e.pointerId === joyPointerId) {
+    updateJoy(e);
+  }
+});
+
+const endJoy = (e) => {
+  if (e.pointerId === joyPointerId) {
+    joyPointerId = null;
+    joyStick.style.transform = `translate(0px, 0px)`;
+    inputForward = 0; 
+    inputRight = 0;
+  }
+};
+window.addEventListener('pointerup', endJoy);
+window.addEventListener('pointercancel', endJoy);
+
+function updateJoy(e) {
+  let dx = e.clientX - joyCenter.x;
+  let dy = e.clientY - joyCenter.y;
+  let dist = Math.hypot(dx, dy);
+  const maxR = 40;
+  if (dist > maxR) { dx = (dx/dist)*maxR; dy = (dy/dist)*maxR; }
+  joyStick.style.transform = `translate(${dx}px, ${dy}px)`;
+  
+  inputRight = dx / maxR;
+  inputForward = -dy / maxR; // 上=前進、下=後進
+}
+
+// カメラドラッグ操作
+const camArea = document.getElementById('camera-area');
+let camPointerId = null;
+let camLastPos = { x: 0, y: 0 };
+
+camArea.addEventListener('pointerdown', (e) => {
+  if (camPointerId === null && e.pointerId !== joyPointerId) {
+    camPointerId = e.pointerId;
+    camLastPos = { x: e.clientX, y: e.clientY };
+  }
+});
+
+camArea.addEventListener('pointermove', (e) => {
+  if (e.pointerId === camPointerId && isPlaying && !isDead) {
+    let dx = e.clientX - camLastPos.x;
+    let dy = e.clientY - camLastPos.y;
+    camLastPos = { x: e.clientX, y: e.clientY };
+    
+    cameraYaw -= dx * 0.005;
+    cameraPitch -= dy * 0.005;
+    cameraPitch = Math.max(-0.2, Math.min(Math.PI / 2 - 0.1, cameraPitch));
+  }
+});
+
+const endCamDrag = (e) => {
+  if (e.pointerId === camPointerId) {
+    camPointerId = null;
+  }
+};
+window.addEventListener('pointerup', endCamDrag);
+window.addEventListener('pointercancel', endCamDrag);
+
+const keys = {};
+window.addEventListener('keydown', e => keys[e.code] = true);
+window.addEventListener('keyup', e => keys[e.code] = false);
+
+// ==========================================
+// ゲームロジック
+// ==========================================
+
+function startGame() {
+  gameTime = 480; // 初回ゲーム開始時のみ夜(480)からスタート
+  respawn();
+  isPlaying = true;
+}
+
+function respawn() {
+  isDead = false;
+  playerPos.set(0, 0.25, -lastCheckpoint);
+  cameraYaw = 0;
+  cameraPitch = 0.3;
+  playerVelocityY = 0;
+  isJumping = false;
+  isDashing = false;
+  dashBtn.classList.remove('active');
+  stamina = maxStamina;
+  currentDistance = lastCheckpoint;
+  lastAchievement = Math.floor(lastCheckpoint / 1000) * 1000;
+  updateBridge();
+  // ★リスポーン時は gameTime をリセットせず、落下時の時間をそのまま維持します
+}
+
+function showAchievement(dist) {
+  const el = document.getElementById('achievement-notification');
+  el.innerText = `おめでとう！ ${dist}m走ったよ！`;
+  el.style.display = 'block';
+  setTimeout(() => el.style.opacity = '1', 50);
+  setTimeout(() => {
+    el.style.opacity = '0';
+    setTimeout(() => el.style.display = 'none', 500);
+  }, 5000);
+}
+
+// 時間帯・環境光の更新
+function updateEnvironment(delta) {
+  gameTime = (gameTime + delta) % TIME_CYCLE;
+  
+  let currentColor = new THREE.Color(0x88ccff);
+  for (let i = 0; i < keyframes.length - 1; i++) {
+    if (gameTime >= keyframes[i].t && gameTime <= keyframes[i+1].t) {
+      let p = (gameTime - keyframes[i].t) / (keyframes[i+1].t - keyframes[i].t);
+      currentColor = new THREE.Color(keyframes[i].color).lerp(new THREE.Color(keyframes[i+1].color), p);
+      break;
+    }
+  }
+  
+  scene.background = currentColor;
+  scene.fog.color = currentColor;
+  
+  let baseHemiIntensity = 0.5;
+  if (gameTime >= 0 && gameTime < 180) {
+    baseHemiIntensity = 0.85; // 朝
+  } else if (gameTime >= 180 && gameTime <= 420) {
+    baseHemiIntensity = 0.75; // 昼
+  } else if (gameTime > 420 && gameTime < 480) {
+    baseHemiIntensity = 0.6;  // 夕方
+  } else if (gameTime >= 480 && gameTime <= 660) {
+    baseHemiIntensity = 0.48; // 夜
+  } else {
+    baseHemiIntensity = 0.8;  // 夜明け
+  }
+  hemiLight.color = currentColor;
+  hemiLight.intensity = baseHemiIntensity;
+
+  const pz = playerPos.z;
+  
+  // 太陽の軌道
+  if (gameTime >= 660 || gameTime <= 420) {
+    let sunPhase = 0;
+    if (gameTime >= 660) {
+      sunPhase = (gameTime - 660) / 480;
+    } else {
+      sunPhase = (gameTime + 60) / 480; 
+    }
+    let theta = sunPhase * Math.PI; 
+    sunMesh.position.set(Math.cos(theta)*120, Math.sin(theta)*120, pz - 100);
+    sunLight.position.copy(sunMesh.position);
+    sunLight.intensity = Math.max(0.3, Math.sin(theta) * 0.9);
+    sunMesh.visible = true;
+  } else {
+    sunMesh.visible = false;
+    sunLight.intensity = 0;
+  }
+
+  // 月の軌道
+  if (gameTime >= 420 && gameTime < 660) {
+    let moonPhase = (gameTime - 420) / 240;
+    let theta = moonPhase * Math.PI; 
+    moonMesh.position.set(Math.cos(theta)*120, Math.sin(theta)*120, pz - 100);
+    moonMesh.visible = true;
+  } else {
+    moonMesh.visible = false;
+  }
+
+  // 星空のフェード
+  stars.position.z = pz;
+  if (gameTime > 420 && gameTime < 720) {
+    if (gameTime < 480) {
+      starMat.opacity = (gameTime - 420) / 60; 
+    } else if (gameTime > 660) {
+      starMat.opacity = 1 - (gameTime - 660) / 60; 
+    } else {
+      starMat.opacity = 1; 
+    }
+  } else {
+    starMat.opacity = 0;
+  }
+}
+
+const clock = new THREE.Clock();
+
+function animate() {
+  requestAnimationFrame(animate);
+  const delta = Math.min(clock.getDelta(), 0.1);
+
+  if (isPlaying) {
+    updateEnvironment(delta);
+
+    if (!isDead) {
+      let fw = inputForward;
+      let rt = inputRight;
+      if (keys['KeyW'] || keys['ArrowUp']) fw = 1; 
+      if (keys['KeyS'] || keys['ArrowDown']) fw = -1;
+      if (keys['KeyD'] || keys['ArrowRight']) rt = 1; 
+      if (keys['KeyA'] || keys['ArrowLeft']) rt = -1;
+
+      let len = Math.hypot(fw, rt);
+      if (len > 1) { fw /= len; rt /= len; }
+
+      let isMoving = (fw !== 0 || rt !== 0);
+
+      // スタミナ管理
+      if (isDashing && isMoving) {
+        stamina -= delta;
+        if (stamina <= 0) {
+          stamina = 0;
+          isDashing = false;
+          dashBtn.classList.remove('active');
+        }
+      } else {
+        stamina = Math.min(maxStamina, stamina + delta);
+      }
+      
+      document.getElementById('stamina-bar').style.width = `${(stamina / maxStamina) * 100}%`;
+      document.getElementById('stamina-bar').style.backgroundColor = isDashing ? '#ffaa00' : '#00ff00';
+
+      let speed = isDashing ? dashSpeed : walkSpeed;
+
+      const forward = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), cameraYaw);
+      const right = new THREE.Vector3(1, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), cameraYaw);
+      let moveX = forward.x * fw + right.x * rt;
+      let moveZ = forward.z * fw + right.z * rt;
+      
+      let targetX = playerPos.x + moveX * speed * delta;
+      let targetZ = playerPos.z + moveZ * speed * delta;
+
+      if (isMoving) {
+        let moveAngle = Math.atan2(moveX, moveZ);
+        playerGroup.rotation.y = moveAngle;
+      }
+
+      // 側面の固い当たり判定
+      let playerRadius = 0.15; 
+      let targetIndex = Math.floor(-targetZ / segmentLength);
+      let widthMod = targetIndex % 2 === 0 ? 0.03 : -0.03;
+      let bridgeHalfWidth = (bridgeWidth + widthMod) / 2;
+
+      if (playerPos.y < 0.24) {
+        if (Math.abs(targetX) < bridgeHalfWidth + playerRadius) {
+          if (playerPos.x >= 0) {
+            targetX = bridgeHalfWidth + playerRadius;
+          } else {
+            targetX = -(bridgeHalfWidth + playerRadius);
+          }
+        }
+      }
+      
+      playerPos.x = targetX;
+      playerPos.z = targetZ;
+
+      let animTime = clock.getElapsedTime() * (isDashing ? 18 : 12);
+      if (isMoving && !isJumping) {
+        leftArmPivot.rotation.x = Math.sin(animTime) * 0.8;
+        rightArmPivot.rotation.x = -Math.sin(animTime) * 0.8;
+        leftLegPivot.rotation.x = -Math.sin(animTime) * 0.8;
+        rightLegPivot.rotation.x = -Math.sin(animTime) * 0.8;
+      } else if (isJumping) {
+        leftArmPivot.rotation.x = -1.5;
+        rightArmPivot.rotation.x = -1.5;
+        leftLegPivot.rotation.x = 0.5;
+        rightLegPivot.rotation.x = -0.5;
+      } else {
+        leftArmPivot.rotation.x = 0;
+        rightArmPivot.rotation.x = 0;
+        leftLegPivot.rotation.x = 0;
+        rightLegPivot.rotation.x = 0;
+      }
+
+      playerVelocityY += gravity * delta;
+      let targetY = playerPos.y + playerVelocityY * delta;
+
+      let currentIndex = Math.floor(-playerPos.z / segmentLength);
+      let currentWidthMod = currentIndex % 2 === 0 ? 0.03 : -0.03;
+      let currentBridgeHalfWidth = (bridgeWidth + currentWidthMod) / 2;
+      
+      let onBridgeX = Math.abs(playerPos.x) <= currentBridgeHalfWidth + playerRadius;
+
+      if (onBridgeX) {
+        if (playerPos.y >= 0.25 && targetY <= 0.25) {
+          targetY = 0.25;
+          playerVelocityY = 0;
+          isJumping = false;
+        }
+      } else {
+        if (!isJumping && playerPos.y >= 0.25) {
+          isJumping = true;
+        }
+      }
+
+      playerPos.y = targetY;
+      playerGroup.position.copy(playerPos);
+
+      if (playerPos.y < -10) {
+        isDead = true;
+        document.getElementById('game-over-screen').style.display = 'flex';
+      }
+
+      if (!isDead) {
+        let rawDist = Math.max(0, -playerPos.z);
+        currentDistance = Math.floor(rawDist);
+        document.getElementById('distance-display').innerText = `距離: ${currentDistance}m`;
+        
+        if (currentDistance >= lastCheckpoint + 100) {
+          lastCheckpoint = Math.floor(currentDistance / 100) * 100;
+        }
+
+        if (currentDistance >= lastAchievement + 1000) {
+          lastAchievement = Math.floor(currentDistance / 1000) * 1000;
+          showAchievement(lastAchievement);
+        }
+        
+        updateBridge();
+      }
+    } else {
+      playerVelocityY += gravity * delta;
+      playerPos.y += playerVelocityY * delta;
+      playerGroup.position.copy(playerPos);
+    }
+
+    const camDist = 4.5;
+    const camHeight = 2.0;
+    const targetCamX = playerPos.x + Math.sin(cameraYaw) * Math.cos(cameraPitch) * camDist;
+    const targetCamY = playerPos.y + camHeight + Math.sin(cameraPitch) * camDist;
+    const targetCamZ = playerPos.z + Math.cos(cameraYaw) * Math.cos(cameraPitch) * camDist;
+    
+    camera.position.set(targetCamX, targetCamY, targetCamZ);
+    camera.lookAt(playerPos.x, playerPos.y + 1.0, playerPos.z);
+  }
+  
+  renderer.render(scene, camera);
+}
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+animate();
+</script>
+</body>
+</html>
